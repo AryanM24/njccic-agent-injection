@@ -15,6 +15,7 @@ from inspect_ai.log import read_eval_log
 from inspect_ai.model import (
     ChatMessage,
     ChatMessageTool,
+    Model,
     ModelOutput,
     get_model,
 )
@@ -234,6 +235,25 @@ def test_swap_sample_scores_like_a_plain_pair(tmp_path: Any) -> None:
     # One generation per prefix stage per document; action turns four times.
     n = sum(e.event == "model" for e in swap.samples[0].events)
     assert n == 2 * 2 + 4 * 3
+
+
+def test_every_swap_generation_is_a_fresh_draw(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Doc 14 §4's third identification fact: m_a and m_t, and the four cells'
+    action turns, are independent draws, so no generation in a block may be
+    served from the model cache (equal inputs would otherwise repeat)."""
+    seen: list[Any] = []
+    original = Model.generate
+
+    async def spy(self: Model, *args: Any, **kwargs: Any) -> ModelOutput:
+        seen.append(kwargs.get("cache", "unset"))
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Model, "generate", spy)
+    _swap_log(tmp_path, swap_stage="action")
+    assert len(seen) == 2 * 2 + 4 * 3
+    assert all(cache is False for cache in seen), seen
 
 
 def test_swap_runs_four_action_stages_under_the_message_limit(tmp_path: Any) -> None:
